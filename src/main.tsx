@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowUpRight, Globe, Monitor, Moon, Search, Sun } from 'lucide-react'
+import { ArrowUpRight, Globe, Monitor, Moon, RotateCw, Search, SlidersHorizontal, Sun } from 'lucide-react'
 import { catalog, matchesHost } from './catalog'
-import { enabled, featureKey, observeSettings, siteKey, type Settings } from './core/model'
+import { enabled, featureKey, observeSettings, optionKey, optionValue, siteKey, type Settings } from './core/model'
 import './style.css'
 
 const popup = location.pathname === '/popup.html'
@@ -22,6 +22,7 @@ function Toggle({ label, checked, onToggle, disabled = false }: {
 function App() {
   const [settings, setSettings] = useState<Settings>()
   const [host, setHost] = useState<string>()
+  const [expanded, setExpanded] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('全部网站')
   useEffect(() => observeSettings(setSettings), [])
@@ -48,7 +49,8 @@ function App() {
     if (filter !== '全部网站' && siteOn !== (filter === '已启用')) return []
     const match = [site.name, ...site.hosts].some(value => value.toLowerCase().includes(term))
     const items = site.items.filter(item => match ||
-      (item.name + item.description).toLowerCase().includes(term))
+      [item.name, item.description, ...Object.values(item.options ?? {}).map(o => o.label)]
+        .some(value => value.toLowerCase().includes(term)))
     if (!items.length) return []
     return <section key={site.id} className="card">
       <div className="row site">
@@ -56,11 +58,36 @@ function App() {
         <div className="flex-1 min-w-0"><h2>{site.name}</h2><p>{host || site.hosts.join(' · ')}</p></div>
         {toggle(siteKey(site.id), site.name, !globalOn)}
       </div>
-      {items.map(item => <div className="row feature" key={item.id}>
-        <div className="flex-1 min-w-0"><h3>{item.name}</h3><p>{item.description}</p></div>
-        {toggle(featureKey(site.id, item.id), site.name + ' · ' + item.name,
-          !globalOn || !siteOn, item.defaultEnabled)}
-      </div>)}
+      {items.map(item => {
+        const key = featureKey(site.id, item.id)
+        const open = expanded === key
+        const label = site.name + ' · ' + item.name
+        return <div key={key}>
+          <div className="row feature">
+            <div className="flex-1 min-w-0"><h3>{item.name}</h3><p>{item.description}</p></div>
+            {item.options && <button className="configure" aria-label={label + '设置'} title="功能设置"
+              aria-expanded={open} aria-controls={key} onClick={() => setExpanded(open ? '' : key)}>
+              <SlidersHorizontal size={17} />
+            </button>}
+            {toggle(key, label, !globalOn || !siteOn, item.defaultEnabled)}
+          </div>
+          {item.options && <div id={key} hidden={!open} className="settings">
+            {Object.entries(item.options).map(([name, option]) => {
+              const storageKey = optionKey(site.id, item.id, name)
+              return <div key={name} className="flex items-center justify-between gap-3">
+                <span>{option.label}</span>
+                {option.choices
+                  ? <select aria-label={option.label} value={String(optionValue(settings, storageKey, option))}
+                      onChange={e => chrome.storage.local.set({ [storageKey]: e.target.value })}>
+                      {Object.entries(option.choices).map(([value, text]) =>
+                        <option key={value} value={value}>{text}</option>)}
+                    </select>
+                  : toggle(storageKey, option.label, false, option.default)}
+              </div>
+            })}
+          </div>}
+        </div>
+      })}
     </section>
   })
   return <div className={popup ? 'popup' : 'options'} data-theme={theme}>
@@ -68,6 +95,10 @@ function App() {
       <div className="bar flex items-center">
         <img src="/logo.svg" width="32" height="32" alt="" /><strong>SiteCraft</strong>
         <div className="ml-auto flex items-center gap-3">
+          <button className="reload" title="重新加载扩展" aria-label="重新加载扩展"
+            onClick={() => chrome.runtime.reload()}>
+            <RotateCw size={17} />
+          </button>
           {!popup && <div className="theme flex" role="group" aria-label="外观">
             {themes.map(({ id, label, Icon }) => <button key={id} title={label} aria-label={label}
               aria-pressed={theme === id} onClick={() => chrome.storage.local.set({ theme: id })}>

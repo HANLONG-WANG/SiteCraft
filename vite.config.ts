@@ -1,4 +1,4 @@
-import { globSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, readFileSync } from 'node:fs'
 import { build } from 'esbuild'
 import { defineConfig, type Plugin } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
@@ -31,10 +31,17 @@ function extension(): Plugin {
         })
         const fileName = `sites/${id}.js`
         this.emitFile({ type: 'asset', fileName, source: result.outputFiles[0].contents })
-        scripts.push({
-          matches: site.hosts.map(host => `*://${host}/*`),
-          js: [fileName], run_at: 'document_start',
-        })
+        const matches = site.hosts.map(host => `*://${host}/*`)
+        const main = `src/sites/${id}/main.ts`
+        if (existsSync(main)) {
+          const page = await build({
+            entryPoints: [main], bundle: true, write: false, minify: true, format: 'iife',
+          })
+          const pageFile = `sites/${id}.main.js`
+          this.emitFile({ type: 'asset', fileName: pageFile, source: page.outputFiles[0].contents })
+          scripts.push({ matches, js: [pageFile], run_at: 'document_start', world: 'MAIN' })
+        }
+        scripts.push({ matches, js: [fileName], run_at: 'document_start' })
       }
       const manifest = {
         manifest_version: 3, name: 'SiteCraft', version,
