@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+body { margin: 0; font: 14px/1.5 system-ui, sans-serif; }
+[data-theme] {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f8fc, #13141b);
+  --panel: light-dark(white, #1d1e28);
+  --text: light-dark(#1c2032, #eff0fa);
+  --muted: light-dark(#687087, #a8aec3);
+  --line: light-dark(#e5e7f0, #333545);
+  --accent: light-dark(#6444e8, #b5a2ff);
+  --tint: light-dark(#f0edff, #342d54);
+  color: var(--text);
+  background: var(--bg);
+}
+[data-theme=light] { color-scheme: light; }
+[data-theme=dark] { color-scheme: dark; }
+button { cursor: pointer; }
+button:focus-visible, .search:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+button:disabled { cursor: default; opacity: .42; }
+.options { min-height: 100vh; }
+header { background: var(--panel); border-bottom: 1px solid var(--line); }
+.bar, main { width: min(920px, 90%); margin: auto; }
+.bar { height: 74px; }
+strong { margin-left: 10px; font-size: 20px; letter-spacing: -.7px; }
+.theme { padding: 3px; border-radius: 10px; background: var(--bg); margin-right: 16px; }
+.theme button { padding: 7px 10px; color: var(--muted); border-radius: 8px; }
+.theme button:hover { color: var(--accent); }
+.theme [aria-pressed=true] { color: var(--accent); background: var(--panel); box-shadow: 0 1px 4px #10112a20; }
+.switch { padding: 3px; width: 40px; border-radius: 24px; background: light-dark(#bcc2d1,#55596c); transition: background .16s; }
+.switch span { display: block; background: white; width: 16px; height: 16px; border-radius: 50%; box-shadow: 0 1px 3px #12132e26; transition: transform .16s; }
+.switch[aria-checked=true] { background: #7455f5; }
+.switch[aria-checked=true] span { transform: translateX(18px); }
+main { padding: 48px 0; }
+h1 { font-weight: 700; font-size: 28px; }
+.search { background: var(--panel); border: 1px solid var(--line); padding: 10px 14px; border-radius: 11px; color: var(--muted); width: 278px; }
+input { width: 100%; outline: none; color: var(--text); }
+input::placeholder { color: var(--muted); }
+nav { margin: 24px 0; border-bottom: 1px solid var(--line); }
+nav button { padding: 12px 1px; color: var(--muted); font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+nav button:hover, nav [aria-pressed=true] { color: var(--accent); }
+nav [aria-pressed=true] { border-color: currentColor; }
+nav span { background: var(--tint); color: var(--accent); padding: 1px 7px; border-radius: 12px; margin-left: 8px; font-size: 12px; }
+.card { border: 1px solid var(--line); border-radius: 18px; background: var(--panel); box-shadow: 0 3px 8px #17123c03; padding: 0 26px; }
+.row { display: flex; align-items: center; gap: 14px; padding: 20px 0; }
+.feature { border-top: 1px solid var(--line); padding-left: 54px; }
+.badge { display: grid; place-items: center; width: 40px; height: 40px; color: var(--accent); background: var(--tint); border-radius: 12px; }
+.badge img { width: 24px; }
+h2 { font-size: 17px; font-weight: 600; }
+h3 { font-weight: 550; font-size: 15px; }
+p { color: var(--muted); font-size: 13px; margin-top: 4px; overflow-wrap: anywhere; }
+.empty { text-align: center; padding: 88px 16px 108px; }
+.empty img { margin: 0 auto 16px; }
+.empty p { font-size: 14px; margin-top: 8px; }
+.popup { width: 360px; background: var(--panel); }
+.popup .bar { height: 60px; }
+.popup .bar img { width: 26px; }
+.popup strong { font-size: 17px; }
+.popup main { padding: 0; }
+.popup .card { border: none; padding: 0; box-shadow: none; }
+.popup .empty { padding: 25px 0 36px; }
+.popup .empty img { width: 124px; margin-bottom: 10px; }
+.popup .empty h2 { color: var(--muted); font-size: 14px; font-weight: 500; }
+.popup .row { padding: 14px 0; }
+.manage { color: var(--accent); width: 100%; border-top: 1px solid var(--line); padding: 14px 5%; font-weight: 550; }
+.manage:hover { background: var(--tint); }
+@media (max-width: 560px) {
+  .options .bar { flex-wrap: wrap; height: auto; padding: 14px 0; row-gap: 12px; }
+  .options .bar > div { width: 100%; }
+  .theme { margin-right: auto; }
+  .search { width: 100%; }
+  .feature { padding-left: 0; }
+  main { padding: 28px 0; }
+}
