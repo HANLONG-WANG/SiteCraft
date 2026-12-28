@@ -1,6 +1,7 @@
+import { streamControls } from './stream'
 import { feed } from './routes'
 import { media } from './core'
-import { request, response, type Command } from './dash'
+import { request, response, type Command, type StreamState } from './dash'
 
 // The page owns the MediaSource. Ask its player to switch engines instead of
 // assigning video.src, which would detach the stream and invalidate its Blob URL.
@@ -18,28 +19,34 @@ interface Player {
 
 // MAIN world. Only operate on the active work, never a preloaded player.
 export default function installDashBridge() {
+  const stream = streamControls()
   const switched = new WeakMap<HTMLVideoElement, { player: Player, url: string, work: string }>()
   function onRequest(event: Event) {
     const v = event.target
-    if (!(v instanceof HTMLVideoElement) || !feed(location.href) || v.srcObject || v.mediaKeys) return
-    const player = (window as Window & { player?: Player }).player
+    if (!(v instanceof HTMLVideoElement) || !feed(location.href) || v.mediaKeys) return
     const work = v.closest('[data-e2e="feed-active-video"]')?.getAttribute('data-e2e-vid')
-    if (!work || player?.video !== v || player.config?.vid !== work) return
+    const message: Command = (event as CustomEvent).detail
+    if (!work || !message) return
+    const reply = (result: string[] | StreamState | boolean) => {
+      v.dispatchEvent(new CustomEvent(response, { detail: JSON.stringify(result) }))
+    }
+    if (message.kind === 'inspect' || ('stream' in message && message.stream)) {
+      const result = stream(v, work, message.kind, message.kind === 'inspect' ? '' : message.url)
+      if (result) reply(result)
+      return
+    }
+    const player = (window as Window & { player?: Player }).player
+    if (v.srcObject || player?.video !== v || player.config?.vid !== work) return
     const plugin = player.plugins?.dashplugin
     const mp4 = plugin?.config?.mp4Opts?.mp4List?.[0]
     if (!plugin || typeof plugin.changeKernal !== 'function' || !Array.isArray(mp4?.url)) return
-    const message: Command = (event as CustomEvent).detail
-    if (!message) return
-    const reply = (result: string[]) => {
-      v.dispatchEvent(new CustomEvent(response, { detail: JSON.stringify(result) }))
-    }
     if (message.kind === 'restore') {
       const previous = switched.get(v)
       if (previous?.player !== player || previous.work !== work || previous.url !== message.url) return
       switched.delete(v)
       plugin.config.defaultFormat = 'dash'
       plugin.changeKernal(true, false, 'DASH')
-      reply([])
+      reply(true)
       return
     }
     if (plugin.config.defaultFormat !== 'dash' || !v.currentSrc.startsWith('blob:')) return
@@ -56,7 +63,7 @@ export default function installDashBridge() {
       mp4.url = player.config.downgradeUrl = chosen
       plugin.config.defaultFormat = 'mp4'
       plugin.changeKernal(true, false, 'dash_mp4_2')
-      reply([])
+      reply(true)
     } finally {
       // Keep the site's original fallback list for subsequent loads.
       mp4.url = original

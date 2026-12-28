@@ -59,3 +59,26 @@ test('缓冲只计算当前连续区间，时长不符的候选不可用', () =>
   assert.equal(sameLength(612.833, 612.868), true)
   assert.equal(sameLength(612, 584), false)
 })
+
+test('连续滑到 MediaStream 点播时使用当前作品的播放器时长、缓冲和备用源', async () => {
+  const { streamState } = await import('../src/sites/douyin/features/relay/stream.ts')
+  const url = 'https://www.douyin.com/aweme/v1/play/?work=3'
+  const player = {
+    video: { srcObject: {}, duration: Infinity, currentSrc: '' },
+    isLive: false, currentSrc: 'https://v3-web-prime.douyinvod.com/video/mock',
+    currentTime: 10, duration: 506, buffered: { length: 1, start: () => 0, end: () => 16 },
+    baseConfig: {
+      protocol: 'dash', mediaInfo: { id: '3', duration: 506.032 },
+      degrade: { sourceList: [{ src: url }] },
+    },
+    changeCore() {},
+  }
+  const state = streamState(player, '3')
+  assert.equal(state.duration, 506)
+  assert.equal(state.ahead, 6)
+  assert.deepEqual(state.sources, [url])
+  assert.equal(streamState(player, '4'), undefined)
+  player.baseConfig.mediaInfo.id = '4'
+  assert.equal(streamState(player, '4').url, player.currentSrc)
+  assert.equal(streamState({ ...player, isLive: true }, '4'), undefined)
+})

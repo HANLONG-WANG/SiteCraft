@@ -46,7 +46,7 @@ export function choices(current: string | null, rawList: string[]) {
     })
     .slice(0, 4)
 }
-export function lead(v: HTMLVideoElement) {
+export function lead(v: Pick<HTMLVideoElement, 'currentTime' | 'buffered'>) {
   try {
     const t = v.currentTime,
       b = v.buffered

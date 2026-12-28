@@ -3,6 +3,7 @@ import type { FeatureValues } from '../../../../core/model'
 import { choices, Detector, lead, media, sameLength } from './core'
 import { detail, feed, origin, validId } from './routes'
 import type { DetailRequest, RelayMessages } from './messages'
+import { dash } from './dash'
 import * as playback from './media'
 
 function current() {
@@ -18,18 +19,20 @@ function current() {
   })
   const v = visible.find(v => !v.paused && !v.ended) ?? visible[0]
   if (!v) return
-  return { v, id, root, url: v.currentSrc }
+  const stream = v.srcObject && !v.mediaKeys ? dash(v, { kind: 'inspect' }) : undefined
+  return { v, id, root, url: stream?.url ?? v.currentSrc, stream, state: stream ?? v, ahead: stream?.ahead ?? lead(v) }
 }
 type Playing = NonNullable<ReturnType<typeof current>>
 
-function blocked(info?: Playing, slot = info && playback.base(info.v)) {
+function blocked(info?: Playing, slot = info && playback.base(info.v, info.stream)) {
   if (!info) return '请在推荐页播放视频'
-  const { v } = info
-  if (v.srcObject || v.mediaKeys) return '直播或受保护的视频不支持换源'
-  if (v.paused || v.ended) return '视频已暂停或结束'
+  const { v, state } = info
+  if (v.mediaKeys) return '受保护的视频不支持换源'
+  if (v.srcObject && !info.stream) return '当前流未提供可核对的点播信息'
+  if (state.paused || v.ended) return '视频已暂停或结束'
   if (!slot) return v.currentSrc.startsWith('blob:') ? '该播放器未提供可切换的备用源' : '未找到可替换的视频地址'
-  if (v.seeking || !Number.isFinite(v.duration) || v.duration - v.currentTime < 3 || v.error ||
-      v.playbackRate <= 0) return '当前不适合换源'
+  if (state.seeking || !Number.isFinite(state.duration) || state.duration - state.currentTime < 3 || v.error ||
+      state.playbackRate <= 0) return '当前不适合换源'
   return ''
 }
 
@@ -80,22 +83,24 @@ export default function startRelay(values: FeatureValues, key: string) {
     if (busy.looking && chrome.runtime?.id) void requestBackground({ kind: 'cancel', work: busy.id })
   }
 
-  function jobFor({ v, root, id, url }: Playing, manual: boolean) {
-    const slot = playback.base(v)!
-    const duration = v.duration
-    const initial = v.currentTime
+  function jobFor({ v, root, id, url, stream, state }: Playing, manual: boolean) {
+    const slot = playback.base(v, stream)!
+    const duration = state.duration
+    const initial = state.currentTime
     const job = {
       v, id, duration, slot, cancelled: false, looking: false, committing: false,
-      valid(): boolean {
-        if (job.cancelled || !slot.node.isConnected || !v.contains(slot.node)) return false
-        const now = current()
-        return now?.v === v && now.root === root && now.id === id && !v.srcObject && !v.mediaKeys
+      valid(now = current()): boolean {
+        return !job.cancelled && slot.node.isConnected && v.contains(slot.node) && !v.mediaKeys &&
+          now?.v === v && now.root === root && now.id === id && (!v.srcObject || !!stream)
       },
       keep(): boolean {
-        if (!job.valid() || v.paused || v.ended || v.seeking || v.error || v.currentSrc !== url ||
-            slot.node.src !== slot.url || !sameLength(duration, v.duration) ||
-            (!manual && Math.abs(v.currentTime - initial) > 4)) return false
-        return manual || !(v.readyState >= 3 && (v.currentTime - initial >= 1.6 || lead(v) >= 4))
+        const now = current()
+        if (!now || !job.valid(now) || v.ended || v.error || now.url !== url ||
+            (!stream && slot.node.src !== slot.url)) return false
+        const s = now.state
+        if (s.paused || s.seeking || !sameLength(duration, s.duration) ||
+            (!manual && Math.abs(s.currentTime - initial) > 4)) return false
+        return manual || !(s.readyState >= 3 && (s.currentTime - initial >= 1.6 || now.ahead >= 4))
       },
     }
     return job
@@ -111,7 +116,7 @@ export default function startRelay(values: FeatureValues, key: string) {
     detector.reset()
     try {
       const native = job.slot.sources ?? playback.targets(v)
-      const direct = job.slot.sources ? null : url
+      const direct = job.slot.sources && info.stream?.protocol !== 'mp4' ? null : url
       let candidates = choices(direct, native)
       const needDetail = job.slot.sources ? !candidates.length :
         media(url)?.score !== 0 && !candidates.some(x => x.score <= 1)
@@ -127,7 +132,7 @@ export default function startRelay(values: FeatureValues, key: string) {
       for (const item of candidates.slice(0, 2)) {
         if (!job.keep()) return
         tell(id, '正在验证 ' + item.host)
-        if (!await playback.test(v, item.raw, job.keep)) continue
+        if (!await playback.test(v, item.raw, job.keep, job.duration)) continue
         if (!job.keep()) return
         job.committing = true
         tell(id, '正在原进度切换')
@@ -170,17 +175,17 @@ export default function startRelay(values: FeatureValues, key: string) {
       if (info?.id !== status?.id) notice?.remove()
     }
     if (!info || attempted.has(info.id)) return
-    const { v } = info
+    const { state, ahead } = info
     const reason = detector.tick({
-      eligible: !blocked(info), time: v.currentTime, now: performance.now(),
-      rate: v.playbackRate, ready: v.readyState, ahead: lead(v),
+      eligible: !blocked(info), time: state.currentTime, now: performance.now(),
+      rate: state.playbackRate, ready: state.readyState, ahead,
     })
     if (reason) void rescue(info, false, reason)
   }
 
   const panel: PanelHandler<RelayMessages['action']> = action => {
     const info = current()
-    const slot = info && playback.base(info.v)
+    const slot = info && playback.base(info.v, info.stream)
     const block = blocked(info, slot)
     const canTry = () => !block && !busy && Date.now() - lastManual >= 12000
     if (action === 'manual' && info && canTry()) {
@@ -188,7 +193,8 @@ export default function startRelay(values: FeatureValues, key: string) {
       void rescue(info, true, '手动换源')
     }
     const source = media(info?.url)
-    const sourceLabel = slot?.sources ? 'DASH (Blob)' : source?.host ??
+    const sourceLabel = info?.stream ? info.stream.protocol.toUpperCase() + ' · ' + source?.host :
+      slot?.sources ? 'DASH (Blob)' : source?.host ??
       (info?.url.startsWith('blob:') ? '流式播放 (Blob)' : '未提供直连地址')
     const latest = info && status?.id === info.id ? status : undefined
     const tried = info && attempted.has(info.id)
@@ -199,7 +205,7 @@ export default function startRelay(values: FeatureValues, key: string) {
     const cooldown = Math.ceil((lastManual + 12000 - Date.now()) / 1000)
     const label = busy ? '正在尝试…' : cooldown > 0 ? cooldown + ' 秒后重试' : '立即尝试换源'
     return {
-      fields: info ? { '当前视频源': sourceLabel, '已缓冲': lead(info.v).toFixed(1) + ' 秒' } : undefined,
+      fields: info ? { '当前视频源': sourceLabel, '已缓冲': info.ahead.toFixed(1) + ' 秒' } : undefined,
       status: message,
       hint: tried && !busy ? '本条已尝试，不再自动换源。仍可手动尝试。' : undefined,
       actions: [{ id: 'manual', label, disabled: !canTry() }],
