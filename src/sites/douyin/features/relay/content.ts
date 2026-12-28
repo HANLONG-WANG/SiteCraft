@@ -29,10 +29,13 @@ function blocked(info?: Playing, slot = info && playback.base(info.v, info.strea
   const { v, state } = info
   if (v.mediaKeys) return '受保护的视频不支持换源'
   if (v.srcObject && !info.stream) return '当前流未提供可核对的点播信息'
-  if (state.paused || v.ended) return '视频已暂停或结束'
+  if (v.ended) return '视频已结束'
   if (!slot) return v.currentSrc.startsWith('blob:') ? '该播放器未提供可切换的备用源' : '未找到可替换的视频地址'
-  if (state.seeking || !Number.isFinite(state.duration) || state.duration - state.currentTime < 3 || v.error ||
-      state.playbackRate <= 0) return '当前不适合换源'
+  if (v.error) return '原视频加载失败'
+  if (state.seeking) return '正在定位播放进度'
+  if (!Number.isFinite(state.duration)) return '正在读取视频时长'
+  if (state.duration - state.currentTime < 3) return '视频即将结束'
+  if (state.playbackRate <= 0) return '当前播放速度不支持换源'
   return ''
 }
 
@@ -58,18 +61,18 @@ export default function startRelay(values: FeatureValues, key: string) {
   let active: Playing | undefined
   let busy: ReturnType<typeof jobFor> | undefined
   let lastManual = -Infinity
-  let status: { id: string, text: string, needsPlay?: boolean } | undefined
+  let status: { id: string, text: string } | undefined
   let notice: HTMLDivElement | undefined
   let timer: number
   const { requestBackground, listen } = featureMessages<RelayMessages>(key)
 
-  function tell(id: string, text: string, needsPlay = false) {
-    status = { id, text, needsPlay }
+  function tell(id: string, text: string) {
+    status = { id, text }
     if (document.hidden || !document.body || signal.aborted) return
     if (!notice) {
       notice = document.createElement('div')
       notice.setAttribute('role', 'status')
-      notice.style.cssText = 'position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:2147483646;max-width:82vw;pointer-events:none;background:#1d1e28ed;color:white;font:14px/1.55 system-ui,sans-serif;padding:9px 15px;border:1px solid #ffffff30;border-radius:9px;box-shadow:0 4px 20px #0003'
+      notice.style.cssText = 'position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:2147483646;max-width:82vw;white-space:pre-line;overflow-wrap:anywhere;pointer-events:none;background:#1d1e28ed;color:white;font:14px/1.55 system-ui,sans-serif;padding:9px 15px;border:1px solid #ffffff30;border-radius:9px;box-shadow:0 4px 20px #0003'
     }
     notice.textContent = '换源 · ' + text
     document.body.append(notice)
@@ -88,7 +91,7 @@ export default function startRelay(values: FeatureValues, key: string) {
     const duration = state.duration
     const initial = state.currentTime
     const job = {
-      v, id, duration, slot, cancelled: false, looking: false, committing: false,
+      v, id, duration, slot, paused: state.paused, cancelled: false, looking: false, committing: false,
       valid(now = current()): boolean {
         return !job.cancelled && slot.node.isConnected && v.contains(slot.node) && !v.mediaKeys &&
           now?.v === v && now.root === root && now.id === id && (!v.srcObject || !!stream)
@@ -98,7 +101,7 @@ export default function startRelay(values: FeatureValues, key: string) {
         if (!now || !job.valid(now) || v.ended || v.error || now.url !== url ||
             (!stream && slot.node.src !== slot.url)) return false
         const s = now.state
-        if (s.paused || s.seeking || !sameLength(duration, s.duration) ||
+        if (s.paused !== job.paused || s.seeking || !sameLength(duration, s.duration) ||
             (!manual && Math.abs(s.currentTime - initial) > 4)) return false
         return manual || !(s.readyState >= 3 && (s.currentTime - initial >= 1.6 || now.ahead >= 4))
       },
@@ -107,7 +110,7 @@ export default function startRelay(values: FeatureValues, key: string) {
   }
 
   async function rescue(info: Playing, manual: boolean, reason: string) {
-    if (busy || blocked(info)) return
+    if (busy || (!manual && info.state.paused) || blocked(info)) return
     const { id, v, url } = info
     const job = jobFor(info, manual)
     busy = job
@@ -129,23 +132,23 @@ export default function startRelay(values: FeatureValues, key: string) {
       }
       if (!job.keep()) return
       if (!candidates.length) return tell(id, '没有不同的可用地址，可右键进入详情页')
+      const failures: string[] = []
       for (const item of candidates.slice(0, 2)) {
         if (!job.keep()) return
         tell(id, '正在验证 ' + item.host)
-        if (!await playback.test(v, item.raw, job.keep, job.duration)) continue
+        const failure = await playback.probeFailure(v, item.raw, job.keep, job.duration)
         if (!job.keep()) return
+        if (failure) {
+          failures.push(item.host + ' · ' + failure)
+          continue
+        }
         job.committing = true
         tell(id, '正在原进度切换')
         const result = await playback.replace(job, item.raw)
         if (!job.valid()) return
-        const labels = {
-          ok: '已续播', gesture: '新源已就绪，请点击播放',
-          restored: '新源未能续播，已回到原源', 'restored-wait': '已还原地址，请等待或点击播放',
-          cancel: '播放器状态已变，已停止切换', failed: '切换失败，请检查播放器',
-        }
-        return tell(id, labels[result], result === 'gesture' || result === 'restored-wait')
+        return tell(id, result)
       }
-      if (job.keep()) tell(id, '备用源未通过验证，保留原视频')
+      if (job.keep()) tell(id, failures.join('\n'))
     } catch (error) {
       if (job.valid()) {
         console.warn('[SiteCraft] 换源失败', error)
@@ -177,7 +180,7 @@ export default function startRelay(values: FeatureValues, key: string) {
     if (!info || attempted.has(info.id)) return
     const { state, ahead } = info
     const reason = detector.tick({
-      eligible: !blocked(info), time: state.currentTime, now: performance.now(),
+      eligible: !state.paused && !blocked(info), time: state.currentTime, now: performance.now(),
       rate: state.playbackRate, ready: state.readyState, ahead,
     })
     if (reason) void rescue(info, false, reason)
@@ -198,9 +201,9 @@ export default function startRelay(values: FeatureValues, key: string) {
       (info?.url.startsWith('blob:') ? '流式播放 (Blob)' : '未提供直连地址')
     const latest = info && status?.id === info.id ? status : undefined
     const tried = info && attempted.has(info.id)
-    let message = values.automatic ? '监测中' : '自动换源已关闭'
+    let message = info?.state.paused ? '已暂停' : values.automatic ? '监测中' : '自动换源已关闭'
     if (tried) message = latest?.text || '本条已尝试'
-    if (block && !(latest?.needsPlay && info?.v.paused)) message = block
+    if (block && !(tried && latest && info?.v.error)) message = block
     if (busy) message = latest?.text || '正在尝试…'
     const cooldown = Math.ceil((lastManual + 12000 - Date.now()) / 1000)
     const label = busy ? '正在尝试…' : cooldown > 0 ? cooldown + ' 秒后重试' : '立即尝试换源'

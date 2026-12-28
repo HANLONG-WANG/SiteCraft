@@ -114,6 +114,6 @@ p { color: var(--muted); font-size: 13px; margin-top: 4px; overflow-wrap: anywhe
 .live-panel dl > div + div { margin-top: 5px; }
 .live-panel dt { color: var(--muted); flex-shrink: 0; }
 .live-panel dd { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.live-panel [role=status] { overflow-wrap: anywhere; }
+.live-panel [role=status] { overflow-wrap: anywhere; white-space: pre-line; }
 .live-panel button { padding: 7px 12px; border-radius: 8px; background: #6847e7; color: white; font-weight: 550; }
 .live-panel button:enabled:hover { background: #5735ce; }

@@ -62,7 +62,7 @@ export function streamControls() {
     if (!v.srcObject) return
     const state = streamState(player, work)
     if (action === 'inspect') return state
-    if (!state || !media(url) || state.paused || state.seeking) return
+    if (!state || !media(url) || state.seeking) return
     const { protocol, urlList, url: originalUrl } = player.baseConfig
     const startTime = state.currentTime
     previous.set(v, { player, work, replacement: url, original: { protocol, urlList, url: originalUrl, startTime } })
