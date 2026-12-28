@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowUpRight, Globe, Monitor, Moon, RotateCw, Search, SlidersHorizontal, Sun } from 'lucide-react'
 import { catalog, matchesHost } from './catalog'
-import { enabled, featureKey, observeSettings, optionKey, optionValue, siteKey, type Settings } from './core/model'
+import { enabled, featureKey, observeSettings, siteKey, type Settings } from './core/model'
+import { FeaturePanel } from './FeaturePanel'
+import { FeatureSettings, SettingSwitch } from './Settings'
 import './style.css'
 
 const popup = location.pathname === '/popup.html'
@@ -12,16 +14,10 @@ const themes = [
   { id: 'dark', label: '深色', Icon: Moon },
 ]
 
-function Toggle({ label, checked, onToggle, disabled = false }: {
-  label: string, checked: boolean, onToggle: () => void, disabled?: boolean
-}) {
-  return <button className="switch" role="switch" aria-label={label} aria-checked={checked}
-    disabled={disabled} onClick={onToggle}><span /></button>
-}
-
 function App() {
   const [settings, setSettings] = useState<Settings>()
-  const [host, setHost] = useState<string>()
+  const [page, setPage] = useState<{ id: number, url: URL } | null>()
+  const host = page?.url.hostname
   const [expanded, setExpanded] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('全部网站')
@@ -29,22 +25,21 @@ function App() {
   useEffect(() => {
     if (popup) chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
       const url = tab?.url && new URL(tab.url)
-      setHost(url && /^https?:$/.test(url.protocol) ? url.hostname : '')
+      setPage(url && /^https?:$/.test(url.protocol) && tab.id !== undefined ? { id: tab.id, url } : null)
     })
   }, [])
 
-  if (!settings || (popup && host === undefined)) return null
+  if (!settings || (popup && page === undefined)) return null
   const globalOn = enabled(settings, 'global')
   const theme = String(settings.theme ?? 'system')
   function toggle(key: string, label: string, disabled = false, fallback = true) {
     const checked = enabled(settings!, key, fallback)
-    return <Toggle label={label} checked={checked} disabled={disabled}
-      onToggle={() => chrome.storage.local.set({ [key]: !checked })} />
+    return <SettingSwitch storageKey={key} label={label} checked={checked} disabled={disabled} />
   }
 
   const term = query.trim().toLowerCase()
   const visible = catalog.flatMap(site => {
-    if (popup && !site.hosts.some(pattern => matchesHost(host!, pattern))) return []
+    if (popup && (!host || !site.hosts.some(pattern => matchesHost(host, pattern)))) return []
     const siteOn = enabled(settings, siteKey(site.id))
     if (filter !== '全部网站' && siteOn !== (filter === '已启用')) return []
     const match = [site.name, ...site.hosts].some(value => value.toLowerCase().includes(term))
@@ -64,7 +59,10 @@ function App() {
         const label = site.name + ' · ' + item.name
         return <div key={key}>
           <div className="row feature">
-            <div className="flex-1 min-w-0"><h3>{item.name}</h3><p>{item.description}</p></div>
+            <div className="flex-1 min-w-0">
+              <h3 title={popup ? item.description : undefined}>{item.name}</h3>
+              {!popup && <p>{item.description}</p>}
+            </div>
             {item.options && <button className="configure" aria-label={label + '设置'} title="功能设置"
               aria-expanded={open} aria-controls={key} onClick={() => setExpanded(open ? '' : key)}>
               <SlidersHorizontal size={17} />
@@ -72,20 +70,10 @@ function App() {
             {toggle(key, label, !globalOn || !siteOn, item.defaultEnabled)}
           </div>
           {item.options && <div id={key} hidden={!open} className="settings">
-            {Object.entries(item.options).map(([name, option]) => {
-              const storageKey = optionKey(site.id, item.id, name)
-              return <div key={name} className="flex items-center justify-between gap-3">
-                <span>{option.label}</span>
-                {option.choices
-                  ? <select aria-label={option.label} value={String(optionValue(settings, storageKey, option))}
-                      onChange={e => chrome.storage.local.set({ [storageKey]: e.target.value })}>
-                      {Object.entries(option.choices).map(([value, text]) =>
-                        <option key={value} value={value}>{text}</option>)}
-                    </select>
-                  : toggle(storageKey, option.label, false, option.default)}
-              </div>
-            })}
+            {open && <FeatureSettings site={site.id} feature={item} settings={settings} />}
           </div>}
+          {page && globalOn && siteOn && enabled(settings, key, item.defaultEnabled) &&
+            item.showPanel?.(page.url) && <FeaturePanel tabId={page.id} feature={key} />}
         </div>
       })}
     </section>

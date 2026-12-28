@@ -2,24 +2,22 @@ export interface Site {
   name: string
   hosts: string[]
   icon?: string
+  hostPermissions?: string[]
 }
 
-type Option =
+type Option = (
   | { label: string, default: boolean, choices?: never }
   | { label: string, default: string, choices: Record<string, string> }
+) & { parent?: string, hint?: string, visible?: (values: FeatureValues) => boolean }
 
 export type FeatureValues = Record<string, boolean | string>
 
-export interface Feature {
+export interface FeatureMeta {
   name: string
   description: string
   defaultEnabled?: boolean
   options?: Record<string, Option>
-  enable: (values: FeatureValues) => () => void
-}
-
-export function defineFeature(feature: Feature) {
-  return feature
+  showPanel?: (url: URL) => boolean
 }
 
 export type Settings = Record<string, unknown>
@@ -34,6 +32,11 @@ export function optionValue(settings: Settings, key: string, option: Option) {
     return typeof value === 'string' && Object.hasOwn(option.choices, value) ? value : option.default
   }
   return typeof value === 'boolean' ? value : option.default
+}
+
+export function featureValues(settings: Settings, site: string, id: string, feature: FeatureMeta): FeatureValues {
+  return Object.fromEntries(Object.entries(feature.options ?? {}).map(([key, option]) =>
+    [key, optionValue(settings, optionKey(site, id, key), option)]))
 }
 
 export const enabled = (settings: Settings, key: string, fallback = true) =>

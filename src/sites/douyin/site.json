@@ -1,4 +1,5 @@
 {
   "name": "抖音",
-  "hosts": ["www.douyin.com", "douyin.com"]
+  "hosts": ["www.douyin.com", "douyin.com"],
+  "hostPermissions": ["https://www.douyin.com/*"]
 }

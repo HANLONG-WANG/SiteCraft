@@ -63,7 +63,8 @@ p { color: var(--muted); font-size: 13px; margin-top: 4px; overflow-wrap: anywhe
 .popup .empty { padding: 25px 0 36px; }
 .popup .empty img { width: 124px; margin-bottom: 10px; }
 .popup .empty h2 { color: var(--muted); font-size: 14px; font-weight: 500; }
-.popup .row { padding: 14px 0; }
+.popup .row { padding: 12px 0; }
+.popup .feature { padding: 9px 0; min-height: 52px; }
 .manage { color: var(--accent); width: 100%; border-top: 1px solid var(--line); padding: 14px 5%; font-weight: 550; }
 .manage:hover { background: var(--tint); }
 @media (max-width: 560px) {
@@ -77,9 +78,42 @@ p { color: var(--muted); font-size: 13px; margin-top: 4px; overflow-wrap: anywhe
 .configure { padding: 8px; border-radius: 9px; color: var(--muted); }
 .configure:hover, .configure[aria-expanded=true] { background: var(--tint); color: var(--accent); }
 .settings { background: var(--bg); border-radius: 12px; padding: 8px 16px; margin: 0 0 18px; }
-.settings > div { min-height: 42px; }
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; }
+.setting:has(> .subsettings) > .setting-row > div { font-weight: 550; }
+.subsettings { margin: 0 0 6px 6px; font-size: 13px; }
+.subsettings > .setting { position: relative; padding-left: 20px; }
+.subsettings > .setting::before, .subsettings > .setting::after {
+  content: ''; position: absolute; left: 0; width: 12px; pointer-events: none;
+  border-left: 1.5px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+.subsettings > .setting::before {
+  top: 0; height: 19px; border-bottom: 1.5px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-bottom-left-radius: 6px;
+}
+.subsettings > .setting:not(:last-child)::after { top: 12px; bottom: 0; }
+.subsettings .setting-row { min-height: 38px; }
+.subsettings select { min-width: 84px; }
 .settings select { color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; }
 .settings select:focus-visible { outline: 2px solid var(--accent); }
 @media (min-width: 561px) {
   .options .settings { margin-left: 54px; }
 }
+.hint { color: var(--muted); cursor: help; position: relative; }
+.hint:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 50%; }
+.hint [role=tooltip] {
+  display: none; position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+  width: 220px; z-index: 1; border-radius: 8px; background: var(--text); color: var(--panel);
+  font-size: 12px; font-weight: 400; padding: 8px 12px; box-shadow: 0 3px 12px #0002;
+}
+.hint:hover [role=tooltip], .hint:focus [role=tooltip] { display: block; }
+.live-panel { position: relative; background: var(--bg); border-radius: 12px; padding: 12px 14px; margin: 0 0 14px; font-size: 13px; }
+.live-panel .hint { position: static; }
+.live-panel .hint [role=tooltip] { bottom: 55px; }
+.live-panel dl { padding-bottom: 10px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.live-panel dl > div { display: flex; justify-content: space-between; gap: 10px; }
+.live-panel dl > div + div { margin-top: 5px; }
+.live-panel dt { color: var(--muted); flex-shrink: 0; }
+.live-panel dd { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.live-panel [role=status] { overflow-wrap: anywhere; }
+.live-panel button { padding: 7px 12px; border-radius: 8px; background: #6847e7; color: white; font-weight: 550; }
+.live-panel button:enabled:hover { background: #5735ce; }

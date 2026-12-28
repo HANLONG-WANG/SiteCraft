@@ -1,0 +1,231 @@
+import { featureMessages, type PanelHandler } from '../../../../core/messages'
+import type { FeatureValues } from '../../../../core/model'
+import { choices, Detector, lead, media, sameLength } from './core'
+import { detail, feed, origin, validId } from './routes'
+import type { DetailRequest, RelayMessages } from './messages'
+import * as playback from './media'
+
+function current() {
+  if (!feed(location.href) || document.hidden) return
+  const root = document.querySelector('[data-e2e="feed-active-video"][data-e2e-vid]')
+  const id = root?.getAttribute('data-e2e-vid')
+  if (!root || !validId(id)) return
+  // Both xgplayer and douyin-player render videos. Ignore hidden preloads and thumbnails.
+  const visible = Array.from(root.querySelectorAll('video')).filter(v => {
+    const r = v.getBoundingClientRect()
+    return r.width >= 100 && r.height >= 90 && r.right > 0 && r.left < innerWidth &&
+      Math.min(r.bottom, innerHeight) - Math.max(0, r.top) >= Math.min(innerHeight, r.height) * 0.5
+  })
+  const v = visible.find(v => !v.paused && !v.ended) ?? visible[0]
+  if (!v) return
+  return { v, id, root, url: v.currentSrc }
+}
+type Playing = NonNullable<ReturnType<typeof current>>
+
+function blocked(info?: Playing, slot = info && playback.base(info.v)) {
+  if (!info) return '请在推荐页播放视频'
+  const { v } = info
+  if (v.srcObject || v.mediaKeys) return '直播或受保护的视频不支持换源'
+  if (v.paused || v.ended) return '视频已暂停或结束'
+  if (!slot) return v.currentSrc.startsWith('blob:') ? '该播放器未提供可切换的备用源' : '未找到可替换的视频地址'
+  if (v.seeking || !Number.isFinite(v.duration) || v.duration - v.currentTime < 3 || v.error ||
+      v.playbackRate <= 0) return '当前不适合换源'
+  return ''
+}
+
+function fromDetail({ work, duration }: DetailRequest) {
+  if (!detail(location.href, work)) return []
+  const list = [...document.querySelectorAll<HTMLVideoElement>('.xgplayer video')].filter(v => {
+    const r = v.getBoundingClientRect()
+    const associated = v.closest('[data-e2e-vid]')?.getAttribute('data-e2e-vid')
+    return (!associated || associated === work) && !v.srcObject && !v.mediaKeys &&
+      r.width > 160 && r.height > 90 && r.right > 0 && r.bottom > 0 &&
+      r.top < innerHeight && r.left < innerWidth && sameLength(duration, v.duration)
+  })
+  if (list.length !== 1) return []
+  return [...new Set(playback.targets(list[0]).filter(raw => media(raw)))].slice(0, 8)
+}
+
+export default function startRelay(values: FeatureValues, key: string) {
+  if (location.origin !== origin) return () => {}
+  const detector = new Detector(values)
+  const attempted = new Set<string>()
+  const controller = new AbortController()
+  const { signal } = controller
+  let active: Playing | undefined
+  let busy: ReturnType<typeof jobFor> | undefined
+  let lastManual = -Infinity
+  let status: { id: string, text: string, needsPlay?: boolean } | undefined
+  let notice: HTMLDivElement | undefined
+  let timer: number
+  const { requestBackground, listen } = featureMessages<RelayMessages>(key)
+
+  function tell(id: string, text: string, needsPlay = false) {
+    status = { id, text, needsPlay }
+    if (document.hidden || !document.body || signal.aborted) return
+    if (!notice) {
+      notice = document.createElement('div')
+      notice.setAttribute('role', 'status')
+      notice.style.cssText = 'position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:2147483646;max-width:82vw;pointer-events:none;background:#1d1e28ed;color:white;font:14px/1.55 system-ui,sans-serif;padding:9px 15px;border:1px solid #ffffff30;border-radius:9px;box-shadow:0 4px 20px #0003'
+    }
+    notice.textContent = '换源 · ' + text
+    document.body.append(notice)
+    clearTimeout(timer)
+    timer = window.setTimeout(() => notice?.remove(), 3800)
+  }
+
+  function stop() {
+    if (!busy || busy.cancelled) return
+    busy.cancelled = true
+    if (busy.looking && chrome.runtime?.id) void requestBackground({ kind: 'cancel', work: busy.id })
+  }
+
+  function jobFor({ v, root, id, url }: Playing, manual: boolean) {
+    const slot = playback.base(v)!
+    const duration = v.duration
+    const initial = v.currentTime
+    const job = {
+      v, id, duration, slot, cancelled: false, looking: false, committing: false,
+      valid(): boolean {
+        if (job.cancelled || !slot.node.isConnected || !v.contains(slot.node)) return false
+        const now = current()
+        return now?.v === v && now.root === root && now.id === id && !v.srcObject && !v.mediaKeys
+      },
+      keep(): boolean {
+        if (!job.valid() || v.paused || v.ended || v.seeking || v.error || v.currentSrc !== url ||
+            slot.node.src !== slot.url || !sameLength(duration, v.duration) ||
+            (!manual && Math.abs(v.currentTime - initial) > 4)) return false
+        return manual || !(v.readyState >= 3 && (v.currentTime - initial >= 1.6 || lead(v) >= 4))
+      },
+    }
+    return job
+  }
+
+  async function rescue(info: Playing, manual: boolean, reason: string) {
+    if (busy || blocked(info)) return
+    const { id, v, url } = info
+    const job = jobFor(info, manual)
+    busy = job
+    attempted.add(id)
+    if (attempted.size > 150) attempted.delete(attempted.values().next().value!)
+    detector.reset()
+    try {
+      const native = job.slot.sources ?? playback.targets(v)
+      const direct = job.slot.sources ? null : url
+      let candidates = choices(direct, native)
+      const needDetail = job.slot.sources ? !candidates.length :
+        media(url)?.score !== 0 && !candidates.some(x => x.score <= 1)
+      if (values.detail && needDetail) {
+        tell(id, reason + '，正在用静音详情页查找备用源')
+        job.looking = true
+        const extra = await requestBackground({ kind: 'lookup', work: id, duration: job.duration, manual })
+        job.looking = false
+        if (Array.isArray(extra)) candidates = choices(direct, native.concat(extra))
+      }
+      if (!job.keep()) return
+      if (!candidates.length) return tell(id, '没有不同的可用地址，可右键进入详情页')
+      for (const item of candidates.slice(0, 2)) {
+        if (!job.keep()) return
+        tell(id, '正在验证 ' + item.host)
+        if (!await playback.test(v, item.raw, job.keep)) continue
+        if (!job.keep()) return
+        job.committing = true
+        tell(id, '正在原进度切换')
+        const result = await playback.replace(job, item.raw)
+        if (!job.valid()) return
+        const labels = {
+          ok: '已续播', gesture: '新源已就绪，请点击播放',
+          restored: '新源未能续播，已回到原源', 'restored-wait': '已还原地址，请等待或点击播放',
+          cancel: '播放器状态已变，已停止切换', failed: '切换失败，请检查播放器',
+        }
+        return tell(id, labels[result], result === 'gesture' || result === 'restored-wait')
+      }
+      if (job.keep()) tell(id, '备用源未通过验证，保留原视频')
+    } catch (error) {
+      if (job.valid()) {
+        console.warn('[SiteCraft] 换源失败', error)
+        tell(id, '尝试未完成，可右键进入详情页')
+      }
+    } finally {
+      if (job.cancelled || (!job.committing && !job.keep())) {
+        status = { id, text: '播放状态已变化，停止尝试' }
+        notice?.remove()
+      }
+      busy = undefined
+      detector.reset()
+    }
+  }
+
+  function tick() {
+    if (!chrome.runtime?.id) return dispose()
+    if (document.hidden || (!values.automatic && !busy)) return
+    if (busy) {
+      if (busy.committing ? !busy.valid() : !busy.keep()) stop()
+      return
+    }
+    const info = current()
+    if (!info || info.id !== active?.id || info.v !== active.v || info.url !== active.url) {
+      detector.reset()
+      active = info
+      if (info?.id !== status?.id) notice?.remove()
+    }
+    if (!info || attempted.has(info.id)) return
+    const { v } = info
+    const reason = detector.tick({
+      eligible: !blocked(info), time: v.currentTime, now: performance.now(),
+      rate: v.playbackRate, ready: v.readyState, ahead: lead(v),
+    })
+    if (reason) void rescue(info, false, reason)
+  }
+
+  const panel: PanelHandler<RelayMessages['action']> = action => {
+    const info = current()
+    const slot = info && playback.base(info.v)
+    const block = blocked(info, slot)
+    const canTry = () => !block && !busy && Date.now() - lastManual >= 12000
+    if (action === 'manual' && info && canTry()) {
+      lastManual = Date.now()
+      void rescue(info, true, '手动换源')
+    }
+    const source = media(info?.url)
+    const sourceLabel = slot?.sources ? 'DASH (Blob)' : source?.host ??
+      (info?.url.startsWith('blob:') ? '流式播放 (Blob)' : '未提供直连地址')
+    const latest = info && status?.id === info.id ? status : undefined
+    const tried = info && attempted.has(info.id)
+    let message = values.automatic ? '监测中' : '自动换源已关闭'
+    if (tried) message = latest?.text || '本条已尝试'
+    if (block && !(latest?.needsPlay && info?.v.paused)) message = block
+    if (busy) message = latest?.text || '正在尝试…'
+    const cooldown = Math.ceil((lastManual + 12000 - Date.now()) / 1000)
+    const label = busy ? '正在尝试…' : cooldown > 0 ? cooldown + ' 秒后重试' : '立即尝试换源'
+    return {
+      fields: info ? { '当前视频源': sourceLabel, '已缓冲': lead(info.v).toFixed(1) + ' 秒' } : undefined,
+      status: message,
+      hint: tried && !busy ? '本条已尝试，不再自动换源。仍可手动尝试。' : undefined,
+      actions: [{ id: 'manual', label, disabled: !canTry() }],
+    }
+  }
+
+  for (const name of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
+    window.addEventListener(name, event => { if (event.isTrusted) stop() }, { signal, capture: true, passive: true })
+  }
+  document.addEventListener('seeking', event => {
+    if (busy && !busy.committing && event.target === busy.v) stop()
+  }, { signal, capture: true })
+  document.addEventListener('visibilitychange', () => {
+    detector.reset()
+    if (document.hidden) stop()
+  }, { signal })
+  window.addEventListener('pagehide', stop, { signal })
+  const disconnect = listen({ panel, background: fromDetail })
+  const interval = window.setInterval(tick, 500)
+  function dispose() {
+    stop()
+    controller.abort()
+    clearInterval(interval)
+    clearTimeout(timer)
+    notice?.remove()
+    disconnect()
+  }
+  return dispose
+}

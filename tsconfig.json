@@ -7,6 +7,7 @@
     "types": ["chrome", "node", "vite/client"],
     "strict": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
   "include": ["src", "vite.config.ts"]
